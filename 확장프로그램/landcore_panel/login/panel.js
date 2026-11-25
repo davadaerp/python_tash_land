@@ -33,8 +33,9 @@ let siteShortcutMenu;
 let topAgenciesToggle;
 let topAgenciesSection;
 
-// 네이버 부동산 상가 페이지 URL (마지막 위치 기억)
-const NAVER_LAND_URL = 'https://new.land.naver.com/offices?a=SG:SMS&b=A1:B2&e=RETAIL&ad=true';
+// 신규네이버 부동산(fin.land.naver.com) 상가 페이지 URL (마지막 위치 기억)
+//const NAVER_LAND_URL = 'https://new.land.naver.com/offices?a=SG:SMS&b=A1:B2&e=RETAIL&ad=true';
+const NAVER_LAND_URL = 'https://fin.land.naver.com/map?tradeTypes=A1-B2&realEstateTypes=D02-D03-D04-E01-Z00-D01&center=3z2PfK-2APjT1&zoom=16&showOnlySelectedRegion=true';
 
 // State
 let lastAnalysisData = null;
@@ -756,13 +757,21 @@ async function openLandCoreFromPanel(param_menu = 'wishlist') {
     if (!auth || !auth.ok) return;
 
     try {
+        const regionInfo = await getCurrentRegionsString(auth.access_token);
+        console.log("== openLandCoreFromPanel regionInfo (Requesting map2): ", regionInfo);
+
+        /*
+         * 위 getCurrentRegionsString로 대체해서 기존꺼는 사용안함..
+         *
         console.log("== openLandCoreFromPanel (Requesting map2): ", currentRegionInfo);
         // 1. 법정동 정보 확인 (서버의 get_lawd_by_name 처리를 위해 address 필수)
         if (!currentRegionInfo) {
             throw new Error('법정동 정보(주소)가 비어 있습니다.');
         }
-        //
         const address = currentRegionInfo.region + ' ' + currentRegionInfo.sigungu  + ' ' + currentRegionInfo.umdNm ;
+        */
+        //
+        const address = regionInfo.regions || "경기도,김포시,운양동";
         // apt,villa,sanga
         const propertyType = currentRegionInfo.tabGubun;
         console.log("== openLandCoreFromPanel (Requesting map): ", address, propertyType);

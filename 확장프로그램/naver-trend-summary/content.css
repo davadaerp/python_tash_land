@@ -1,0 +1,84 @@
+[class*="trader-trend-header"] {
+  display: flex !important;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+#nsa-trend-box {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 13px;
+}
+#nsa-trend-box select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #d0d4d9;
+  border-radius: 6px;
+  background: #fff;
+  color: #222;
+  font-size: 13px;
+  cursor: pointer;
+}
+#nsa-trend-box select:disabled { opacity: .5; cursor: wait; }
+#nsa-status { color: #888; font-size: 12px; }
+#nsa-summary { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.nsa-chip { white-space: nowrap; color: #333; }
+.nsa-chip b { margin-right: 2px; }
+.nsa-up { color: #ed3738; font-weight: 600; }
+.nsa-down { color: #007eff; font-weight: 600; }
+
+.nsa-range { font-weight: 800; font-size: 14px; color: #111; }
+#nsa-status { color: #555; }
+
+#nsa-diag-btn {
+  height: 26px; padding: 0 10px; border: 1px solid #f0b4b4; border-radius: 6px;
+  background: #fff5f5; color: #c00; font-size: 12px; cursor: pointer;
+}
+#nsa-diag {
+  flex-basis: 100%; margin: 0; padding: 8px 10px; max-height: 260px; overflow: auto;
+  background: #f6f7f9; border: 1px solid #d0d4d9; border-radius: 6px;
+  font-size: 11px; line-height: 1.5; color: #333; white-space: pre-wrap; word-break: break-all;
+}
+#nsa-diag[hidden], #nsa-diag-btn[hidden] { display: none; }
+
+#nsa-stock-info { font-size: 14px; color: #333; white-space: nowrap; }
+#nsa-stock-info b { font-weight: 800; color: #111; }
+
+/* ---- 처리중 스피너 ---- */
+.nsa-spin {
+  display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: middle;
+  border: 2px solid #cfd4da; border-top-color: #03c75a; border-radius: 50%;
+  animation: nsa-rot .8s linear infinite;
+}
+.nsa-spin[hidden] { display: none; }
+@keyframes nsa-rot { to { transform: rotate(360deg); } }
+
+/* ---- 디버그 패널 ---- */
+#nsa-debug {
+  position: fixed; right: 12px; bottom: 12px; z-index: 2147483647;
+  width: 400px; max-width: calc(100vw - 24px); box-sizing: border-box;
+  background: #fff; border: 1px solid #c9ced4; border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0,0,0,.2); padding: 8px 10px;
+  font-size: 12px; line-height: 1.5; color: #333;
+}
+#nsa-debug-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.nsa-dbg-gap { flex: 1; }
+#nsa-debug-head button {
+  height: 22px; padding: 0 8px; border: 1px solid #c9ced4; border-radius: 5px;
+  background: #f6f7f9; color: #333; font-size: 11px; cursor: pointer;
+}
+#nsa-debug-checks { margin-top: 6px; color: #555; word-break: break-all; }
+#nsa-debug-body { margin-top: 6px; }
+#nsa-debug-body:empty { display: none; }
+#nsa-debug-log {
+  margin: 6px 0 0; max-height: 130px; overflow: auto; padding: 6px;
+  background: #f6f7f9; border-radius: 6px; font-size: 11px;
+  white-space: pre-wrap; word-break: break-all;
+}
+
+/* ---- 배치: [제목] [(i)] [종목정보] / 다음 줄에 개월선택·요약 ---- */
+[class*="trader-trend-header"] > *:not(#nsa-trend-box) { flex-shrink: 0; }
+[class*="trader-trend-header"] h3 { white-space: nowrap; }
+[class*="trader-trend-header"] > #nsa-trend-box { flex-basis: 100%; width: 100%; }

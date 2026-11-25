@@ -339,7 +339,51 @@ def normalize_sido_name(name: str) -> str:
     return sido_map.get(name, name)
 
 # ==========================
-# lawd_name로 단건 조회
+# 시/도 토큰이 없거나 공백일 때, 나머지 주소 토큰을 이용해 상위 시/도명 조회
+# ==========================
+def find_sido_by_sigungu_and_umd(
+    sigungu_token: str,
+    umd_token: str,
+    db_path: str = DB_PATH
+) -> Optional[str]:
+    """
+    '김포시 운양동'처럼 시/도 없이 시·군·구와 동/읍/면/리가 입력된 경우,
+    DB(lawd_code)에서 상위 시/도명(예: '경기도')을 조회합니다.
+    """
+    sigungu = (sigungu_token or "").strip()
+    umd = (umd_token or "").strip()
+    if not sigungu or not umd:
+        return None
+
+    conn = get_conn(db_path)
+    try:
+        sql = f"""
+            SELECT lawd_name
+            FROM {TABLE_NAME}
+            WHERE lawd_name LIKE ?
+              AND lawd_name LIKE ?
+        """
+        rows = conn.execute(sql, (f"% {sigungu}%", f"% {umd}%")).fetchall()
+        if not rows:
+            rows = conn.execute(sql, (f"%{sigungu}%", f"%{umd}%")).fetchall()
+
+        if not rows:
+            return None
+
+        for row in rows:
+            lawd_full_name = (row[0] or "").strip()
+            parts = lawd_full_name.split()
+            if len(parts) >= 3 and sigungu in parts and umd in parts:
+                return parts[0]
+
+        first_parts = (rows[0][0] or "").strip().split()
+        return first_parts[0] if first_parts else None
+    finally:
+        conn.close()
+
+
+# ==========================
+# lawd_name로 단건 조회(경기도 김포시 운양동)
 # ==========================
 def get_lawd_by_name(
         address: str,
@@ -350,7 +394,7 @@ def get_lawd_by_name(
         return None
 
     # ---------------------------------------------------------
-    # 0. 주소 전처리
+    # 0. 주소 전처리: 경기도 김포시 운양동
     # ---------------------------------------------------------
     address = normalize_address_for_lawd(address)
 
@@ -371,7 +415,36 @@ def get_lawd_by_name(
     #
     # 기존 normalize_sido_name() 구조는 그대로 사용
     # =========================================================
-    original_sido = tokens[0]
+    first_token = tokens[0].strip()
+
+    # 케이스 A: "김포시 운양동"처럼 시/도가 빠지고 [시·군·구, 동·읍·면·리] 2개 토큰만 들어온 경우
+    # 케이스 B: "경기도 김포시 운양동"처럼 시/도가 포함된 경우는 기존처럼 tokens[0]을 사용
+    if (
+            len(tokens) == 2
+            and (
+            first_token.endswith("시")
+            or first_token.endswith("군")
+            or first_token.endswith("구")
+    )
+            and (
+            tokens[1].strip().endswith("동")
+            or tokens[1].strip().endswith("읍")
+            or tokens[1].strip().endswith("면")
+            or tokens[1].strip().endswith("리")
+    )
+    ):
+        inferred_sido = find_sido_by_sigungu_and_umd(
+            sigungu_token=first_token,
+            umd_token=tokens[1].strip(),
+            db_path=db_path
+        )
+        if not inferred_sido:
+            return None
+        original_sido = inferred_sido
+        tokens = [original_sido, first_token, tokens[1].strip()]
+    else:
+        original_sido = first_token
+    #
     sido_name = normalize_sido_name(original_sido)
 
     # =========================================================
@@ -1154,7 +1227,6 @@ def get_lawd_by_name(
 
         conn.close()
 
-
 # ==========================
 # 3-2) lawd_code 테이블 전체 조회
 def get_lawd_by_codes(db_path: str = DB_PATH) -> List[Dict[str, str]]:
@@ -1181,6 +1253,7 @@ def get_lawd_by_codes(db_path: str = DB_PATH) -> List[Dict[str, str]]:
         return []
     finally:
         conn.close()
+
 
 # ==========================
 # 4) 삭제 / 초기화 기능 추가

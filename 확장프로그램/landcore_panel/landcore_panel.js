@@ -2145,10 +2145,53 @@ function delay(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+// [추가] 현재 DOM에 렌더링된 매물 카드 수
+// - 신규 DOM: <li data-sentry-component="ArticleCard"> 만 정확히 센다 (배지/중개사 li 제외)
+// - 카드를 못 찾으면 기존 findListingItems() 결과로 대체
+function getRenderedArticleCount() {
+    const cards = document.querySelectorAll('li[data-sentry-component="ArticleCard"]').length;
+    return cards > 0 ? cards : findListingItems().length;
+}
+
+// [추가] 실제로 스크롤되는 목록 컨테이너 찾기
+// 1) #article_list (신규 DOM에서는 이 요소가 곧 스크롤러)  2) 그 안의 scroller
+// 3) 첫 카드에서 위로 올라가며 overflow:auto/scroll 인 조상
+function getArticleListScroller() {
+    const isScrollable = (el) => {
+        const oy = getComputedStyle(el).overflowY;
+        return /(auto|scroll)/.test(oy) && el.scrollHeight > el.clientHeight + 1;
+    };
+    const candidates = [];
+    const byId = document.querySelector('#article_list');
+    if (byId) {
+        candidates.push(byId);
+        const inner = byId.querySelector('[class*="scroller"]');
+        if (inner) candidates.push(inner);
+    }
+    const firstCard = document.querySelector('li[data-sentry-component="ArticleCard"]');
+    for (let el = firstCard && firstCard.parentElement; el && el !== document.body; el = el.parentElement) {
+        candidates.push(el);
+    }
+    return candidates.find(isScrollable) || candidates[0] || null;
+}
+
+// [추가] 스크롤 후 카드 수가 늘어날 때까지 대기 (고정 400ms 대신 최대 timeoutMs 까지 150ms 간격 확인)
+async function waitForMoreArticles(prevCount, timeoutMs) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeoutMs) {
+        await delay(150);
+        if (getRenderedArticleCount() > prevCount) return true;
+    }
+    return false;
+}
+
 function getExpectedArticleCount() {
     // fin.land 기준: "매물 101개"
+    // [수정] 신규 DOM: <strong class="xxxx_title">매물<span>105</span><span class="blind">개</span></strong>
+    //        클래스명 앞부분(해시)은 바뀌므로 컴포넌트명(ArticleListView)으로 찾는다.
     const titleCandidates = document.querySelectorAll(
-        '.ArticleList_title___lkQ8, [class*="ArticleList_title"], h2, h3'
+        '.ArticleList_title___lkQ8, [class*="ArticleList_title"], ' +
+        '[data-sentry-component="ArticleListView"] strong, h2, h3'
     );
 
     for (const el of titleCandidates) {
@@ -2168,7 +2211,7 @@ function shouldAutoExpandListings() {
     if (isAutoExpandingListings) return false;
 
     const expectedCount = getExpectedArticleCount();
-    const currentItems = findListingItems().length;
+    const currentItems = getRenderedArticleCount();
 
     // 총건수가 확인되고, 실제 렌더링 수가 더 적으면 자동 펼치기 필요
     if (expectedCount > 0 && currentItems > 0 && currentItems < expectedCount) {
@@ -2183,7 +2226,7 @@ async function ensureListingsFullyLoaded(triggerReason = 'unknown') {
     if (isAutoExpandingListings) return;
 
     const expectedCount = getExpectedArticleCount();
-    const currentCount = findListingItems().length;
+    const currentCount = getRenderedArticleCount();
 
     if (!(expectedCount > 0 && currentCount > 0 && currentCount < expectedCount)) {
         return;
@@ -2201,7 +2244,7 @@ async function ensureListingsFullyLoaded(triggerReason = 'unknown') {
     try {
         await autoScrollToLoadAllListings();
 
-        const finalCount = findListingItems().length;
+        const finalCount = getRenderedArticleCount();
         console.log(`✅ 자동 전체 펼치기 완료: ${finalCount}/${expectedCount}`);
 
         if (finalCount >= expectedCount) {
@@ -2223,12 +2266,12 @@ async function ensureListingsFullyLoaded(triggerReason = 'unknown') {
 
 
 // 매물 목록이 동적으로 로딩되는 경우, 자동으로 스크롤하여 전체 매물 로딩 유도
+// [수정] ① 스크롤 컨테이너를 신규 DOM 기준으로 탐색  ② 카드 수를 정확히 집계
+//        ③ 스크롤 후 "카드가 늘어날 때까지" 대기  ④ 목표(총 매물 수) 도달 시 종료
 async function autoScrollToLoadAllListings() {
     console.log('🔄 전체 매물 로딩용 자동 스크롤 시작');
 
-    let scrollContainer =
-        document.querySelector('#article_list [class*="ScrollBox_scroller"]') ||
-        document.querySelector('#article_list');
+    let scrollContainer = getArticleListScroller();
 
     if (!scrollContainer) {
         scrollContainer =
@@ -2244,68 +2287,51 @@ async function autoScrollToLoadAllListings() {
     }
 
     const expectedCount = getExpectedArticleCount();
-    let prevCount = 0;
-    let stableCount = 0;
-    let prevScrollTop = -1;
+    let count = getRenderedArticleCount();
+    let noGrowth = 0;                    // 연속으로 증가가 없었던 횟수
 
-    const maxRounds = 80;
-    const waitMs = 400;
+    const maxRounds = 300;               // 20개씩 로딩돼도 충분한 상한
+    const waitTimeoutMs = 2500;          // 한 번 스크롤 후 신규 카드 대기 최대 시간
+    const maxNoGrowth = expectedCount > 0 ? 5 : 3;
+
+    console.log(`📦 시작: ${count}${expectedCount ? '/' + expectedCount : ''} (컨테이너: ${scrollContainer.id || scrollContainer.className})`);
 
     for (let i = 0; i < maxRounds; i++) {
-        const itemsBefore = findListingItems();
-        const currentCount = itemsBefore.length;
-
-        console.log(`📦 현재 매물 수: ${currentCount}${expectedCount ? '/' + expectedCount : ''} / round=${i + 1}`);
-
         // 목표치 도달 시 종료
-        if (expectedCount > 0 && currentCount >= expectedCount) {
-            console.log(`✅ 목표 매물 수 도달: ${currentCount}/${expectedCount}`);
+        if (expectedCount > 0 && count >= expectedCount) {
+            console.log(`✅ 목표 매물 수 도달: ${count}/${expectedCount}`);
             break;
         }
 
+        // 1) 맨 아래로 이동 (로더가 있으면 로더를 화면 중앙으로)
         const loader = document.querySelector('.loader');
         if (loader) {
             loader.scrollIntoView({ behavior: 'auto', block: 'center' });
         } else {
             scrollContainer.scrollTop = scrollContainer.scrollHeight;
-
-            const items = findListingItems();
-            const lastItem = items[items.length - 1];
-            if (lastItem) {
-                lastItem.scrollIntoView({ behavior: 'auto', block: 'end' });
-            }
+            const cards = document.querySelectorAll('li[data-sentry-component="ArticleCard"]');
+            const lastCard = cards[cards.length - 1];
+            if (lastCard) lastCard.scrollIntoView({ behavior: 'auto', block: 'end' });
         }
 
-        await delay(waitMs);
+        // 2) 같은 위치에 머물면 무한스크롤 트리거가 안 걸릴 수 있어 살짝 위→아래 (재트리거)
+        await delay(80);
+        scrollContainer.scrollTop = Math.max(0, scrollContainer.scrollHeight - scrollContainer.clientHeight - 300);
+        await delay(80);
+        scrollContainer.scrollTop = scrollContainer.scrollHeight;
+        scrollContainer.dispatchEvent(new Event('scroll'));
 
-        const itemsAfter = findListingItems();
-        const newCount = itemsAfter.length;
-        const newScrollTop = scrollContainer.scrollTop;
+        // 3) 카드가 늘어날 때까지 대기
+        const grew = await waitForMoreArticles(count, waitTimeoutMs);
+        const newCount = getRenderedArticleCount();
+        noGrowth = grew ? 0 : noGrowth + 1;
+        count = newCount;
 
-        if (newCount === prevCount && newScrollTop === prevScrollTop) {
-            stableCount += 1;
-        } else {
-            stableCount = 0;
-        }
+        console.log(`📦 round=${i + 1} 매물 ${count}${expectedCount ? '/' + expectedCount : ''} (증가없음 ${noGrowth}/${maxNoGrowth})`);
 
-        prevCount = newCount;
-        prevScrollTop = newScrollTop;
-
-        if (expectedCount > 0) {
-            if (newCount >= expectedCount) {
-                console.log(`✅ 전체 매물 로딩 완료: ${newCount}/${expectedCount}`);
-                break;
-            }
-
-            if (stableCount >= 4) {
-                console.log(`⚠️ 안정화 종료: ${newCount}/${expectedCount}`);
-                break;
-            }
-        } else {
-            if (stableCount >= 3) {
-                console.log(`✅ 전체 매물 로딩 완료 추정: ${newCount}개`);
-                break;
-            }
+        if (noGrowth >= maxNoGrowth) {
+            console.log(`⚠️ 더 이상 늘어나지 않아 종료: ${count}${expectedCount ? '/' + expectedCount : ''}`);
+            break;
         }
     }
 
@@ -3570,7 +3596,7 @@ function extractPropertyInfoDetailDooinAuction() {
     const naverForwardBtn = document.createElement('button');
     naverForwardBtn.type = 'button';
     naverForwardBtn.id = 'landcore_naver_forward_btn';
-    naverForwardBtn.textContent = '랜드코어 이동'; 
+    naverForwardBtn.textContent = '랜드코어 이동';
 
     naverForwardBtn.style.display = 'inline-flex';
     naverForwardBtn.style.alignItems = 'center';

@@ -1429,7 +1429,7 @@ def api_get_lawdcd_single():
     lawd_name 기반 법정동코드 단건 조회 API
 
     요청:
-        GET /api/lawdcd/single?lawd_name=경기도 김포시 운양동
+        GET /api/lawdcd/single?lawd_name=경기도 김포시 운양동  or 김포시 운양동
     응답:
         {
             "result": "Success",
@@ -3428,6 +3428,6 @@ if __name__ == '__main__':
     #app.run(host='0.0.0.0', port=5002)
     # app.run(host='0.0.0.0', port=8081)
     # app.run(host='localhost', port=8080, debug=True)
-    #app.run(host='127.0.0.1', port=5000, debug=True, use_reloader=False)
-    app.run(host='0.0.0.0', port=5000, debug=True, use_reloader=False)
+    app.run(host='127.0.0.1', port=5000, debug=True, use_reloader=False)
+    #app.run(host='0.0.0.0', port=5000, debug=True, use_reloader=False)
     #app.run(host='0.0.0.0', port=5001, debug=True)
