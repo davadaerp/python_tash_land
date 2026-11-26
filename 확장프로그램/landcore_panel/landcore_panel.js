@@ -2365,8 +2365,11 @@ function getSelectedRegionInfo() {
         //regions = ['경기도', '김포시', '구래동'];
         const el = document.querySelector('.ChipsItem-module_text__NCP3f > div');
         if (el) {
-            const text = el.textContent.trim(); // "김포시 운양동"
-            const [sigungu, umdNm] = text.split(' ');
+            const text = el.textContent.trim(); // "김포시 운양동" / "수원시 영통구 이의동"
+            // [수정] 맨 마지막 단어 = 읍면동, 그 앞 전부 = 시군구
+            const tokens = text.split(/\s+/).filter(Boolean);
+            const sigungu = tokens.length > 1 ? tokens.slice(0, -1).join(' ') : (tokens[0] || '');
+            const umdNm   = tokens.length > 1 ? tokens[tokens.length - 1] : '';
 
             return {
                 region: '',   // 필요시 따로 처리

@@ -157,9 +157,16 @@
           </div>
         </div>
 
-        <button id="calculator-btn" class="tool-btn tool-btn-profit">
-          📊 수익률분석
+       <div class="tool-dropdown">
+        <button id="calculator-btn" class="tool-btn tool-btn-profit" type="button" aria-expanded="false">
+          📊 수익률분석 ▼
         </button>
+        <div id="calculator-menu" class="tool-dropdown-menu hidden">
+          <button type="button" class="tool-dropdown-item" data-calculator-menu="sanga">🏪 상가</button>
+          <button type="button" class="tool-dropdown-item" data-calculator-menu="apt">🏢 아파트(빌라)</button>
+        </div>
+      </div>
+
       </div>
       <div class="tools-buttons tools-buttons-bottom">
         <div class="tool-dropdown">

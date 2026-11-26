@@ -123,186 +123,6 @@ def get_lawd_by_code(lawd_cd: str, db_path: str = DB_PATH) -> Optional[Dict[str,
     finally:
         conn.close()
 
-
-# ==========================
-# 3) lawd_name로 단건 조회
-# ==========================
-def get_lawd_by_name_old(address: str, db_path: str = DB_PATH) -> Optional[Dict[str, str]]:
-    """
-    주소를 입력받아 뒤쪽 토큰부터 순차적으로 DB를 조회합니다.
-    1. 뒤에서부터 토큰을 하나씩 확인하며 최초로 검색 결과가 존재하는 토큰을 찾습니다. (SELECT)
-    2. 결과가 1개 이상 확보되면, 남은 앞쪽 토큰들을 이용해 메모리 내에서 필터링합니다. (Filter)
-    """
-    if not address:
-        return None
-
-    # ---------------------------------------------------------
-    # 0. 주소 전처리
-    # ---------------------------------------------------------
-    address = normalize_address_for_lawd(address)
-    if not address:
-        return None
-
-    # 공백 기준으로 전체 토큰화
-    tokens = [t.strip() for t in address.split() if t.strip()]
-    if not tokens:
-        return None
-
-    conn = get_conn(db_path)
-    try:
-        candidate_rows = []
-        last_searched_idx = -1
-
-        # --- Step 1: 결과가 나올 때까지 뒤에서부터 토큰별 DB 조회 ---
-        for i in range(len(tokens) - 1, -1, -1):
-            token = tokens[i]
-            sql = f"SELECT lawd_cd, lawd_name FROM {TABLE_NAME} WHERE lawd_name LIKE ?"
-            cur = conn.execute(sql, (f"%{token}%",))
-            candidate_rows = cur.fetchall()
-
-            if candidate_rows:
-                # 결과가 있는 토큰을 찾았으므로 해당 위치 저장 후 중단
-                last_searched_idx = i
-                break
-
-        if not candidate_rows:
-            return None  # 모든 토큰을 뒤져도 결과가 없으면 종료
-
-        # --- 최종 결과 확정 로직 ---
-        final_row = None
-
-        # 결과가 1개면 즉시 확정
-        if len(candidate_rows) == 1:
-            final_row = candidate_rows[0]
-        else:
-            # --- Step 2: 결과가 여러 개일 경우, 남은 앞쪽 토큰들로 결과 내 필터링 ---
-            remaining_tokens = tokens[:last_searched_idx][::-1]
-
-            for token in remaining_tokens:
-                filtered_rows = [row for row in candidate_rows if token in row[1]]
-                if filtered_rows:
-                    candidate_rows = filtered_rows
-                if len(candidate_rows) == 1:
-                    break
-
-            final_row = candidate_rows[0]
-
-        # --- 데이터 준비 (예시 데이터 기준) ---
-        res_lawd_cd = final_row[0]  # 예: "4157010300"
-        res_lawd_name = final_row[1]  # 예: "경기도 수원시 권선구 호매실동" / "경기도 파주시 파주읍 파주리"
-
-        # 공백 기준으로 이름 분리
-        name_parts = res_lawd_name.split()
-
-        # ---------------------------------------------------------
-        # 주소 구조 해석 규칙
-        # ---------------------------------------------------------
-        # 1) 기본적으로 마지막 토큰이 "리"로 끝나면
-        #    -> 실제 검색 기준 행정구역은 그 앞의 "읍/면" 이므로
-        #       umd_name = 마지막 앞 토큰
-        #       lawd_name = 그 앞까지
-        #
-        # 2) 마지막 토큰이 "동/읍/면"으로 끝나면
-        #    -> umd_name = 마지막 토큰
-        #
-        # 예시)
-        # - "경기도 수원시 권선구 호매실동"
-        #      lawd_name    = "경기도 수원시 권선구 호메실동"
-        #      region       = "경기도"
-        #      sigungu_name = "수원시 권선구"
-        #      umd_name     = "호매실동"
-        #
-        # - "경기도 파주시 파주읍 파주리"
-        #      lawd_name    = "경기도 파주시 파주읍"
-        #      region       = "경기도"
-        #      sigungu_name = "파주시"
-        #      umd_name     = "파주읍"
-        #
-        # - "경기도 김포시 운양동"
-        #      lawd_name    = "경기도 김포시 운양동"
-        #      region       = "경기도"
-        #      sigungu_name = "김포시"
-        #      umd_name     = "운양동"
-        #
-        # - "경기도 파주시 적산면 적산리"
-        #      lawd_name    = "경기도 파주시 적산면"
-        #      region       = "경기도"
-        #      sigungu_name = "파주시"
-        #      umd_name     = "적산면"
-        # ---------------------------------------------------------
-
-        # 1. region: 첫 번째 단어 (시/도)
-        region = name_parts[0] if len(name_parts) > 0 else ""
-
-        # 2. sigungu_code: 법정동 코드 앞 5자리
-        sigungu_code = res_lawd_cd[:5]
-
-        # 3. umd_name / lawd_name 분기 처리
-        umd_name = ""
-        lawd_name = ""
-
-        if len(name_parts) == 1:
-            # 예: "경기도"
-            lawd_name = res_lawd_name
-            umd_name = ""
-
-        elif len(name_parts) == 2:
-            # 예: "경기도 김포시"
-            lawd_name = res_lawd_name
-            umd_name = ""
-
-        else:
-            last_part = name_parts[-1]
-
-            # 마지막이 "리"이면 실제 읍/면을 umd_name 으로 사용
-            if last_part.endswith("리") and len(name_parts) >= 3:
-                umd_name = name_parts[-2]
-                lawd_name = " ".join(name_parts[:-1])
-            else:
-                # 마지막이 동/읍/면인 일반 구조
-                umd_name = last_part
-                lawd_name = res_lawd_name
-
-        # 4. sigungu_name: region 제외 후, umd_name 이 있으면 마지막 토큰 제외
-        lawd_name_parts = lawd_name.split()
-
-        if len(lawd_name_parts) <= 1:
-            sigungu_name = ""
-        elif umd_name:
-            # 예: "경기도 김포시 운양동" -> "김포시"
-            # 예: "경기도 파주시 파주읍"   -> "파주시"
-            sigungu_name = " ".join(lawd_name_parts[1:-1]) if len(lawd_name_parts) > 2 else lawd_name_parts[1]
-        else:
-            # 예: "경기도 김포시" -> "김포시"
-            sigungu_name = " ".join(lawd_name_parts[1:])
-
-        # ---------------------------------------------------------
-        # 최종 리턴 필드 설명
-        # ---------------------------------------------------------
-        # 1. lawd_cd      : 전체 법정동 코드 (예: 4157010300)
-        # 2. lawd_name    : 실질 상위 행정구역명
-        #                   예: "경기도 수원시 권선구 호매실동", "경기도 파주시 파주읍", "경기도 김포시 운양동"
-        # 3. region       : 광역 지자체명
-        #                   예: "경기도"
-        # 4. sigungu_code : 법정동 코드 앞 5자리
-        #                   예: "41570"
-        # 5. sigungu_name : 기초 지자체명
-        #                   예: "수원시 권선구", "파주시", "김포시"
-        # 6. umd_name     : 실제 조회용 읍/면/동
-        #                   예: "호매실동", "파주읍", "운양동", "적산면"
-        # ---------------------------------------------------------
-        return {
-            "lawd_cd": res_lawd_cd,
-            "lawd_name": lawd_name,
-            "region": region,
-            "sigungu_code": sigungu_code,
-            "sigungu_name": sigungu_name,
-            "umd_name": umd_name
-        }
-
-    finally:
-        conn.close()
-
 # ==========================
 # 시/도 약칭 → DB 명칭 변환
 # ==========================
@@ -318,6 +138,7 @@ def normalize_sido_name(name: str) -> str:
         "인천시": "인천광역시",
         "광주": "광주광역시",
         "광주시": "광주광역시",
+        "전남광주시": "광주광역시",
         "대전": "대전광역시",
         "대전시": "대전광역시",
         "울산": "울산광역시",
@@ -325,10 +146,12 @@ def normalize_sido_name(name: str) -> str:
         "세종": "세종특별자치시",
         "세종시": "세종특별자치시",
         "경기": "경기도",
+        "경기도": "경기도",
         "강원": "강원특별자치도",
         "충북": "충청북도",
         "충남": "충청남도",
         "전북": "전북특별자치도",
+        "전북도": "전북특별자치도",
         "전남": "전라남도",
         "전남광주통합특별시": "광주광역시",
         "경북": "경상북도",
@@ -347,37 +170,68 @@ def find_sido_by_sigungu_and_umd(
     db_path: str = DB_PATH
 ) -> Optional[str]:
     """
-    '김포시 운양동'처럼 시/도 없이 시·군·구와 동/읍/면/리가 입력된 경우,
-    DB(lawd_code)에서 상위 시/도명(예: '경기도')을 조회합니다.
+    시/도 없이 시·군·구와 동/읍/면/리만 입력된 경우, DB(lawd_code)에서 상위 시/도명을 조회합니다.
+
+    입력 예)
+      sigungu_token="김포시",         umd_token="운양동"  -> "경기도"
+      sigungu_token="수원시 영통구",  umd_token="이의동"  -> "경기도"   (시군구가 2단어여도 처리)
+
+    매칭 규칙
+      1차(엄격): DB 이름의 [시군구 단어들]이 입력과 '연속으로 정확히 일치'하고,
+                 그 뒤에 umd 가 나오는 행만 인정
+      2차(완화): 1차 결과가 없으면 단어 '앞부분 일치'도 허용 (예: "김포" -> "김포시")
+      결과 시/도가 정확히 1개일 때만 반환.
+      2개 이상(예: 인천 중구 신흥동 / 대구 중구 신흥동처럼 동명이 존재)이면 오판 방지를 위해 None.
     """
-    sigungu = (sigungu_token or "").strip()
+    # 다중 공백 정리 후 단어 분리 ("수원시   영통구" -> ["수원시", "영통구"])
+    sigungu_words = [w for w in (sigungu_token or "").split() if w]
     umd = (umd_token or "").strip()
-    if not sigungu or not umd:
+    if not sigungu_words or not umd:
         return None
+
+    sigungu = " ".join(sigungu_words)
+    n = len(sigungu_words)
 
     conn = get_conn(db_path)
     try:
+        # SQL 은 후보 축소용(LIKE), 최종 판정은 아래 파이썬 토큰 비교로 수행
         sql = f"""
             SELECT lawd_name
             FROM {TABLE_NAME}
             WHERE lawd_name LIKE ?
               AND lawd_name LIKE ?
         """
-        rows = conn.execute(sql, (f"% {sigungu}%", f"% {umd}%")).fetchall()
+        rows = conn.execute(sql, (f"% {sigungu_words[0]}%", f"% {umd}%")).fetchall()
         if not rows:
-            rows = conn.execute(sql, (f"%{sigungu}%", f"%{umd}%")).fetchall()
-
+            rows = conn.execute(sql, (f"%{sigungu_words[0]}%", f"%{umd}%")).fetchall()
         if not rows:
             return None
 
-        for row in rows:
-            lawd_full_name = (row[0] or "").strip()
-            parts = lawd_full_name.split()
-            if len(parts) >= 3 and sigungu in parts and umd in parts:
-                return parts[0]
+        def collect_sido(match_word) -> List[str]:
+            found: List[str] = []
+            for (lawd_full_name,) in rows:
+                parts = (lawd_full_name or "").strip().split()
+                if len(parts) < 3:          # 시도 + 시군구 + 동 최소 3단어
+                    continue
+                # parts[0] 은 시/도 이므로 1번 위치부터 시군구 단어 n개 비교
+                for k in range(1, len(parts) - n + 1):
+                    window = parts[k:k + n]
+                    if all(match_word(p, w) for p, w in zip(window, sigungu_words)) \
+                            and umd in parts[k + n:]:
+                        if parts[0] not in found:
+                            found.append(parts[0])
+                        break
+            return found
 
-        first_parts = (rows[0][0] or "").strip().split()
-        return first_parts[0] if first_parts else None
+        # 1차: 정확히 일치 → 2차: 앞부분 일치
+        sidos = collect_sido(lambda p, w: p == w) or collect_sido(lambda p, w: p.startswith(w))
+
+        if len(sidos) == 1:
+            return sidos[0]
+
+        if len(sidos) > 1:
+            print(f"[시/도 추정 모호] sigungu={sigungu}, umd={umd}, 후보={sidos}")
+        return None
     finally:
         conn.close()
 
@@ -394,10 +248,9 @@ def get_lawd_by_name(
         return None
 
     # ---------------------------------------------------------
-    # 0. 주소 전처리: 경기도 김포시 운양동
+    # 0. 주소 전처리: 경기도 김포시 운양동, 김포시 운양동, 수원시 영통구 이의동
     # ---------------------------------------------------------
     address = normalize_address_for_lawd(address)
-
     if not address:
         return None
 
@@ -412,39 +265,9 @@ def get_lawd_by_name(
 
     # =========================================================
     # 1. 시/도명 정규화
-    #
     # 기존 normalize_sido_name() 구조는 그대로 사용
     # =========================================================
-    first_token = tokens[0].strip()
-
-    # 케이스 A: "김포시 운양동"처럼 시/도가 빠지고 [시·군·구, 동·읍·면·리] 2개 토큰만 들어온 경우
-    # 케이스 B: "경기도 김포시 운양동"처럼 시/도가 포함된 경우는 기존처럼 tokens[0]을 사용
-    if (
-            len(tokens) == 2
-            and (
-            first_token.endswith("시")
-            or first_token.endswith("군")
-            or first_token.endswith("구")
-    )
-            and (
-            tokens[1].strip().endswith("동")
-            or tokens[1].strip().endswith("읍")
-            or tokens[1].strip().endswith("면")
-            or tokens[1].strip().endswith("리")
-    )
-    ):
-        inferred_sido = find_sido_by_sigungu_and_umd(
-            sigungu_token=first_token,
-            umd_token=tokens[1].strip(),
-            db_path=db_path
-        )
-        if not inferred_sido:
-            return None
-        original_sido = inferred_sido
-        tokens = [original_sido, first_token, tokens[1].strip()]
-    else:
-        original_sido = first_token
-    #
+    original_sido = tokens[0]
     sido_name = normalize_sido_name(original_sido)
 
     # =========================================================
@@ -662,6 +485,56 @@ def get_lawd_by_name(
             "제주도"
         ]
     }
+
+    # =========================================================
+    # ★ 추가: 시/도 토큰이 없는 주소 보정
+    #
+    # 예) "김포시 운양동", "수원시 영통구 이의동"
+    #     → tokens[0] 이 시/도가 아니라 시군구라서 기존 로직은 검색에 실패함
+    #
+    # 판정: original_sido 가 시/도 사전에 없으면 시/도가 생략된 주소로 본다.
+    #   - sido_alias_map 키(서울특별시, 강원도, 전라북도 ... 정식명/구명 포함)
+    #   - normalize_sido_name() 으로 약칭이 변환되는 값(경기, 서울 ...)
+    # 보정: [시군구 ... 읍면동] 로 DB 를 조회해 시/도명을 알아내고 tokens 맨 앞에 끼워 넣는다.
+    #   "수원시 영통구 이의동" → 경기도 + ["수원시","영통구","이의동"]
+    # =========================================================
+    is_known_sido = (
+            original_sido in sido_alias_map
+            or normalize_sido_name(original_sido) != original_sido
+    )
+
+    if not is_known_sido:
+        umd_pattern = re.compile(r"(동|읍|면|리|가)$")
+
+        # 숫자로 시작하는 토큰(지번, 5동 등)은 읍면동 후보에서 제외
+        umd_idxs = [
+            i for i, t in enumerate(tokens)
+            if umd_pattern.search(t) and not t[0].isdigit()
+        ]
+
+        if umd_idxs:
+            # 시군구 = 첫 읍면동 앞의 모든 토큰, 읍면동 = 마지막 읍면동 토큰
+            sigungu_part = " ".join(tokens[:umd_idxs[0]])
+            umd_part = tokens[umd_idxs[-1]]
+
+            found_sido = find_sido_by_sigungu_and_umd(
+                sigungu_part,
+                umd_part,
+                db_path
+            )
+
+            if found_sido:
+                print(
+                    f"[시/도 보정] '{sigungu_part} {umd_part}' → {found_sido}"
+                )
+                tokens.insert(0, found_sido)
+                original_sido = found_sido
+                sido_name = normalize_sido_name(found_sido)
+            else:
+                print(
+                    f"[시/도 보정 실패] address={address}, "
+                    f"sigungu={sigungu_part}, umd={umd_part}"
+                )
 
     # ---------------------------------------------------------
     # 시/도 검색 후보

@@ -14,6 +14,7 @@ let resetBtnIcon;
 let realAuctionBtn;
 let realAuctionMenu;
 let calculatorBtn;
+let calculatorMenu; // 수익률분석 드롭다운 메뉴
 let smsBtn;
 let imjangAnalysisMenu;
 let imjangAnalysisBtn;
@@ -54,7 +55,8 @@ let currentListSort = {
 // 현재 층 필터 상태 (예: '전체', '1층', '2층', '상층')
 let currentFloorFilter = '전체';
 // 현재 중복보기 체크 상태
-let currentDuplicateOnly = false;
+// [수정] 기본값 true: 목록/차트가 처음부터 '중복 묶음' 기준으로 표시됨
+let currentDuplicateOnly = true;
 
 let currentRegionInfo = {
     region: '',
@@ -87,6 +89,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     realAuctionBtn = document.getElementById('real-auction-btn');
     realAuctionMenu = document.getElementById('real-auction-menu');
     calculatorBtn = document.getElementById('calculator-btn');
+    calculatorMenu = document.getElementById('calculator-menu'); // 92줄
     smsBtn = document.getElementById('sms-btn');
     imjangAnalysisMenu = document.getElementById('imjang-analysis-menu');
     imjangAnalysisBtn = document.getElementById('imjang-analysis-btn');
@@ -109,7 +112,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     analyzeBtn?.addEventListener('click', startAnalysis);
     resetBtn?.addEventListener('click', resetPanel);
     realAuctionBtn?.addEventListener('click', toggleAnalysisMenu);
-    calculatorBtn?.addEventListener('click', openCalculator);
+    //calculatorBtn?.addEventListener('click', openCalculator);
+    // [수정] 수익률분석 버튼: 바로 실행 → 드롭다운(아파트(빌라)/상가) 열기/닫기
+    calculatorBtn?.addEventListener('click', toggleCalculatorMenu);
+
     // baehuBtn?.addEventListener('click', openBaehu);
     baehuBtn?.addEventListener('click', toggleBaehuMenu);
     smsBtn?.addEventListener('click', openSmsSendFromPanel);
@@ -153,7 +159,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             currentChartType = selectedType;
             currentDetailView = 'list';   // 핵심: 타입 버튼 누르면 무조건 목록으로 복귀
             currentFloorFilter = '전체';   // 타입 바뀌면 층 필터도 초기화
-            currentDuplicateOnly = false; // 추가: 월세/매매 변경 시 중복 해제
+            //currentDuplicateOnly = false; // 추가: 월세/매매 변경 시 중복 해제
 
             if (lastAnalysisData) {
                 displayResults(lastAnalysisData);
@@ -276,6 +282,18 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
 
+        // 수익률분석 메뉴버튼
+        const calcItem = e.target.closest('[data-calculator-menu]');
+        if (calcItem) {
+            e.preventDefault();
+            e.stopPropagation();
+            const menuType = calcItem.getAttribute('data-calculator-menu');
+            closeCalculatorMenu();
+            openCalculator({}, menuType === 'sanga' ? 'sanga' : 'apt');   // ← 선택 구분 전달
+            return;
+        }
+        if (e.target.closest('#calculator-btn') || e.target.closest('#calculator-menu')) return;
+
         // 배후분석 드롭다운 메뉴 선택
         const baehuMenuBtn = e.target.closest('[data-baehu-menu]');
         if (baehuMenuBtn) {
@@ -288,7 +306,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             } else if (menuType === 'sangun') {
                 openSangunBaehu();
             }
-
             return;
         }
 
@@ -898,6 +915,30 @@ async function openPropertySearchPopupFromPanel() {
     );
 }
 
+// [추가] 수익률분석 드롭다운 열기/닫기 (배후분석 toggleBaehuMenu 와 동일한 방식)
+function toggleCalculatorMenu(e) {
+    e.stopPropagation();
+
+    if (!calculatorMenu) return;
+
+    const willOpen = calculatorMenu.classList.contains('hidden');
+
+    calculatorMenu.classList.toggle('hidden', !willOpen);
+    calculatorBtn?.setAttribute('aria-expanded', String(willOpen));
+
+    // 다른 드롭다운은 닫기
+    realAuctionMenu?.classList.add('hidden');
+    imjangAnalysisMenu?.classList.add('hidden');
+    closeBaehuMenu();
+}
+
+// [추가] 수익률분석 메뉴 닫기
+function closeCalculatorMenu() {
+    calculatorMenu?.classList.add('hidden');
+    calculatorBtn?.setAttribute('aria-expanded', 'false');
+}
+
+
 // 배후분석 드롭다운 열기/닫기
 function toggleBaehuMenu(e) {
     e.stopPropagation();
@@ -918,6 +959,7 @@ function closeBaehuMenu() {
     baehuMenu?.classList.add('hidden');
     baehuBtn?.setAttribute('aria-expanded', 'false');
 }
+
 
 /**
  * 마이프첼 배후분석 열기
@@ -966,7 +1008,8 @@ async function openSangunBaehu() {
 /**
  * 수익률 계산기 실행 (토큰 및 구독 상태 체크 포함)
  */
-async function openCalculator(extraParams = {}) {
+// [수정] 2번째 인자(forcedTabGubun): 'apt' | 'sanga' → 드롭다운에서 고른 구분을 우선 사용
+async function openCalculator(extraParams = {}, forcedTabGubun = '') {
     // 로그인 및 구독 상태 체크
     const auth = await loginValidForPanel();
     if (!auth.ok) return;
@@ -994,7 +1037,7 @@ async function openCalculator(extraParams = {}) {
         const regions = regionInfo.regions || "경기도,김포시,운양동";
 
         // 외부에서 탭 구분이 명확히 넘어오면 그걸 우선, 그렇지 않으면 현재 탭 상태에서 구분, 둘 다 없으면 기본값 'sanga'로 설정
-        const selectedTabGubun = getCurrentTabGubun() || 'sanga';
+        const selectedTabGubun = forcedTabGubun || getCurrentTabGubun() || 'sanga';
 
         // 테스트용 확인
         // alert(`현재 탭 구분: ${selectedTabGubun}`);
